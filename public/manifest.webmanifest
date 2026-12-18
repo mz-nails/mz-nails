@@ -1,0 +1,16 @@
+{
+  "name": "MZ Nails Studio",
+  "short_name": "MZ Nails",
+  "description": "הזמנת תורים לסטודיו MZ Nails Studio by Maayan Zibell",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fbf4f2",
+  "theme_color": "#a65560",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

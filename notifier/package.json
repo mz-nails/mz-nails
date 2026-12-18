@@ -1,0 +1,9 @@
+{
+  "name": "mz-nails-notifier",
+  "private": true,
+  "description": "שולח התראות Push של MZ Nails Studio. רץ בחינם ב-GitHub Actions",
+  "main": "run.js",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node run.js", "test": "node lib.test.js && node engine.test.js" },
+  "dependencies": { "firebase-admin": "^12.7.0" }
+}

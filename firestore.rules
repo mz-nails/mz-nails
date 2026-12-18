@@ -1,0 +1,121 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // החליפי את הכתובת בכתובת הג'ימייל של הבעלים (באותיות קטנות)
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'maayanzibell123@gmail.com';
+    }
+    function bookingOf(id) {
+      return get(/databases/$(database)/documents/bookings/$(id)).data;
+    }
+    function ownsBooking(id) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/bookings/$(id))
+        && bookingOf(id).uid == request.auth.uid;
+    }
+
+    // תורים: לקוחה רואה ומבטלת רק את התורים שלה, הבעלים רואה ומנהל הכול
+    match /bookings/{id} {
+      allow read: if isOwner() || (request.auth != null && resource.data.uid == request.auth.uid);
+      allow create: if isOwner() || (
+        request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && request.resource.data.phone is string && request.resource.data.phone.size() <= 20
+        && request.resource.data.date is string && request.resource.data.date.size() == 10
+        && request.resource.data.time is string && request.resource.data.time.size() == 5
+        && request.resource.data.dur is int && request.resource.data.dur >= 15 && request.resource.data.dur <= 300
+        && request.resource.data.svcName is string && request.resource.data.svcName.size() <= 80
+      );
+      allow update: if isOwner() || (
+        request.auth != null
+        && resource.data.uid == request.auth.uid
+        && (
+          // ביטול תור
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt'])
+            && request.resource.data.status == 'cancelled')
+          // שינוי תאריך ושעה של תור שלא בוטל
+          || (resource.data.status != 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['date', 'time'])
+            && request.resource.data.date is string && request.resource.data.date.size() == 10
+            && request.resource.data.time is string && request.resource.data.time.size() == 5)
+        )
+      );
+      allow delete: if isOwner();
+    }
+
+    // שעות תפוסות: פתוח לקריאה (בלי פרטים אישיים), כותבת לקוחה רק על תור שלה
+    match /busy/{id} {
+      allow read: if true;
+      allow create: if isOwner() || (
+        ownsBooking(id)
+        && request.resource.data.keys().hasOnly(['date', 'time', 'dur'])
+        && request.resource.data.date == bookingOf(id).date
+        && request.resource.data.time == bookingOf(id).time
+      );
+      allow update: if isOwner();
+      allow delete: if isOwner() || ownsBooking(id);
+    }
+
+    // לקוחה רשומה = נכנסה עם טלפון וקוד אישי (החשבון שלה נוצר עם כתובת בדומיין הזה)
+    function isCustomer() {
+      return request.auth != null
+        && 'email' in request.auth.token
+        && request.auth.token.email.matches('.+@users[.]mz-nails[.]web[.]app');
+    }
+    function validReview(uid) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['uid', 'name', 'stars', 'text', 'approved', 'created'])
+        && d.uid == uid
+        && d.approved == false
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && d.stars is int && d.stars >= 1 && d.stars <= 5
+        && d.text is string && d.text.size() >= 3 && d.text.size() <= 400
+        && d.created is string && d.created.size() <= 40;
+    }
+
+    // שעות פעילות לפי שבוע (המסמך נקרא לפי תאריך יום ראשון של השבוע). שבוע בלי מסמך = לא פתוח להזמנות
+    match /weeks/{id} { allow read: if true; allow write: if isOwner(); }
+
+    // פרטי לקוחה: רק היא והבעלים
+    match /clients/{id} {
+      allow read: if isOwner() || (request.auth != null && request.auth.uid == id);
+      allow create, update: if isOwner() || (
+        isCustomer() && request.auth.uid == id
+        && request.resource.data.keys().hasOnly(['name', 'phone', 'created'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && request.resource.data.phone is string && request.resource.data.phone.size() <= 20
+      );
+      allow delete: if isOwner();
+    }
+
+    // ביקורות: לקוחה רשומה כותבת ביקורת אחת (מזהה המסמך = המזהה שלה). רק ביקורת שאושרה נראית לכולן
+    match /reviews/{id} {
+      allow read: if isOwner() || (request.auth != null && request.auth.uid == id) || resource.data.approved == true;
+      allow create, update: if isOwner() || (isCustomer() && request.auth.uid == id && validReview(id));
+      allow delete: if isOwner() || (request.auth != null && request.auth.uid == id);
+    }
+
+    // מכשירים שאישרו התראות (המסמך = הטוקן של המכשיר). כל משתמשת כותבת רק מכשיר על שמה, והבעלים רואה את הכול
+    match /devices/{token} {
+      allow read: if isOwner();
+      allow create, update: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid', 'updated', 'ua'])
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if isOwner() || (request.auth != null && resource.data.uid == request.auth.uid);
+    }
+
+    // התראות מותאמות שהבעלים כותבת. הפונקציה בשרת שולחת אותן ומעדכנת את הסטטוס
+    match /outbox/{id} {
+      allow read, create, delete: if isOwner();
+    }
+
+    match /blocks/{id}   { allow read: if true; allow write: if isOwner(); }
+    match /gallery/{id}  { allow read: if true; allow write: if isOwner(); }
+    match /settings/{id} { allow read: if true; allow write: if isOwner(); }
+  }
+}
