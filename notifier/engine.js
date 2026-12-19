@@ -25,7 +25,7 @@ async function tick(S, now, opts) {
   const first = !st.init; // הרצה ראשונה: רק מתעדים מה שקיים, בלי להציף התראות על תורים ישנים
   const snapshot = JSON.stringify(st);
   const sp = (await S.getDoc('settings/push')) || {};
-  const cfg = { dayBeforeOn: sp.dayBeforeOn !== false, dayBeforeText: sp.dayBeforeText || L.DEF_DAYBEFORE, weeklyOn: sp.weeklyOn !== false, ownerOn: sp.ownerOn !== false };
+  const cfg = { dayBeforeOn: sp.dayBeforeOn !== false, dayBeforeText: sp.dayBeforeText || L.DEF_DAYBEFORE, weeklyOn: sp.weeklyOn !== false, ownerOn: sp.ownerOn !== false, ownerDigestOn: sp.ownerDigestOn !== false };
   const out = { owner: 0, customers: 0, errors: 0, first };
   const has = (k) => st.sent[k] != null, mark = (k) => { st.sent[k] = dayNum; };
 
@@ -104,11 +104,29 @@ async function tick(S, now, opts) {
       if (has(jk)) continue;
       await guard(job.name, async () => {
         if (job.name === 'daybefore') {
-          if (cfg.dayBeforeOn) for (const b of await S.bookingsOn(L.addDays(today, 1))) {
+          const tomorrow = L.addDays(today, 1), list = await S.bookingsOn(tomorrow);
+          /* תזכורת ללקוחות */
+          if (cfg.dayBeforeOn) for (const b of list) {
             const k = `db_${b.id}_${b.date}_${b.time}`;
             if (b.status !== 'confirmed' || !b.uid || has(k)) continue;
             const r = await toUids([b.uid], { title: 'תזכורת לתור מחר 💅', body: L.fill(cfg.dayBeforeText, { 'שם': L.firstName(b.name), 'שעה': b.time, 'טיפול': b.svcName, 'תאריך': L.fmtDate(b.date) }), tag: 'daybefore-' + b.id });
             if (r.sent) mark(k);
+          }
+          /* סיכום יומי למעיין: התורים של מחר. בשישי גם של יום ראשון */
+          if (cfg.ownerDigestOn) {
+            const days = [[tomorrow, list, 'מחר']];
+            if (dow === 5) days.push([L.addDays(today, 2), await S.bookingsOn(L.addDays(today, 2)), 'ביום ראשון']);
+            for (const [date, bs, label] of days) {
+              const k = 'digest_' + date;
+              const act = bs.filter((b) => b.status !== 'cancelled').sort((x, y) => (x.time < y.time ? -1 : 1));
+              if (has(k) || !act.length) continue;
+              await toOwner({
+                title: `${label} יש לך ${act.length === 1 ? 'תור אחד' : act.length + ' תורים'} 💅`,
+                body: act.map((b) => `${b.time} ${b.name} · ${b.svcName}${b.status === 'pending' ? ' (ממתין לאישור)' : ''}`).join('\n'),
+                tag: 'owner-digest',
+              });
+              mark(k);
+            }
           }
         } else if (job.name === 'avg') {
           const rc = L.remCfg(await S.getDoc('settings/reminder'));
