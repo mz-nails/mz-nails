@@ -8,6 +8,7 @@ const QUIET_FROM = 7 * 60, QUIET_TO = 23 * 60; // לא שולחים בלילה (
 /* משימות לפי שעון. רצות בפעם הראשונה שההרצה נופלת בחלון, גם אם GitHub התעכב */
 const JOBS = [
   { name: 'daybefore', from: 13 * 60, to: 20 * 60 },          // תזכורת לתורים של מחר, מ-13:00
+  { name: 'ownerday', from: 17 * 60, to: 20 * 60 },         // לבעלת העסק: סיכום התורים של מחר, מ-17:00
   { name: 'avg', from: 11 * 60, to: 20 * 60 },                // "הגיע הזמן לקבוע תור", מ-11:00
   { name: 'weekly', from: 9 * 60, to: 20 * 60, dow: 0 },      // שעות השבוע, יום ראשון מ-09:00
 ];
@@ -25,7 +26,7 @@ async function tick(S, now, opts) {
   const first = !st.init; // הרצה ראשונה: רק מתעדים מה שקיים, בלי להציף התראות על תורים ישנים
   const snapshot = JSON.stringify(st);
   const sp = (await S.getDoc('settings/push')) || {};
-  const cfg = { dayBeforeOn: sp.dayBeforeOn !== false, dayBeforeText: sp.dayBeforeText || L.DEF_DAYBEFORE, weeklyOn: sp.weeklyOn !== false, ownerOn: sp.ownerOn !== false, ownerDigestOn: sp.ownerDigestOn !== false };
+  const cfg = { dayBeforeOn: sp.dayBeforeOn !== false, dayBeforeText: sp.dayBeforeText || L.DEF_DAYBEFORE, weeklyOn: sp.weeklyOn !== false, ownerOn: sp.ownerOn !== false, ownerDayOn: sp.ownerDayOn !== false };
   const out = { owner: 0, customers: 0, errors: 0, first };
   const has = (k) => st.sent[k] != null, mark = (k) => { st.sent[k] = dayNum; };
 
@@ -104,27 +105,19 @@ async function tick(S, now, opts) {
       if (has(jk)) continue;
       await guard(job.name, async () => {
         if (job.name === 'daybefore') {
-          const tomorrow = L.addDays(today, 1), list = await S.bookingsOn(tomorrow);
-          /* תזכורת ללקוחות */
-          if (cfg.dayBeforeOn) for (const b of list) {
+          if (cfg.dayBeforeOn) for (const b of await S.bookingsOn(L.addDays(today, 1))) {
             const k = `db_${b.id}_${b.date}_${b.time}`;
             if (b.status !== 'confirmed' || !b.uid || has(k)) continue;
             const r = await toUids([b.uid], { title: 'תזכורת לתור מחר 💅', body: L.fill(cfg.dayBeforeText, { 'שם': L.firstName(b.name), 'שעה': b.time, 'טיפול': b.svcName, 'תאריך': L.fmtDate(b.date) }), tag: 'daybefore-' + b.id });
             if (r.sent) mark(k);
           }
-          /* סיכום יומי למעיין: התורים של מחר. בשישי גם של יום ראשון */
-          if (cfg.ownerDigestOn) {
-            const days = [[tomorrow, list, 'מחר']];
-            if (dow === 5) days.push([L.addDays(today, 2), await S.bookingsOn(L.addDays(today, 2)), 'ביום ראשון']);
-            for (const [date, bs, label] of days) {
-              const k = 'digest_' + date;
-              const act = bs.filter((b) => b.status !== 'cancelled').sort((x, y) => (x.time < y.time ? -1 : 1));
-              if (has(k) || !act.length) continue;
-              await toOwner({
-                title: `${label} יש לך ${act.length === 1 ? 'תור אחד' : act.length + ' תורים'} 💅`,
-                body: act.map((b) => `${b.time} ${b.name} · ${b.svcName}${b.status === 'pending' ? ' (ממתין לאישור)' : ''}`).join('\n'),
-                tag: 'owner-digest',
-              });
+        } else if (job.name === 'ownerday') {
+          if (cfg.ownerDayOn) {
+            const tm = L.addDays(today, 1);
+            const list = (await S.bookingsOn(tm)).filter((b) => b.status === 'confirmed' || b.status === 'pending').sort((a, b) => (a.time < b.time ? -1 : 1));
+            const k = 'od_' + tm;
+            if (list.length && !has(k)) {
+              await toOwner({ title: (list.length === 1 ? 'תור אחד' : list.length + ' תורים') + ' ב' + L.fmtDate(tm) + ' 💅', body: list.map((b) => `${b.time} · ${b.name} · ${b.svcName}${b.status === 'pending' ? ' (ממתין לאישור)' : ''}`).join('\n'), url: SITE + '/#admin', tag: 'owner-tomorrow' });
               mark(k);
             }
           }

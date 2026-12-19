@@ -106,6 +106,20 @@ const bk = (o) => Object.assign({ id: 'b1', name: 'דנה כהן', phone: '05012
   /* אחרי החלון: לא נשלחת */
   w.state.sent = {}; w.clear(); await tick(w.S, at('2026-12-18', '21:00')); assert.strictEqual(w.sent.length, 0);
 
+  /* תזכורת יום לפני לבעלת העסק: סיכום התורים של מחר, ב-17:00 ואילך, פעם אחת, רק אם יש תורים, כבוי בהגדרות */
+  w = world(); await tick(w.S, at('2026-12-17', '08:00'));
+  w.bookings = [bk({ id: 'o1', status: 'confirmed', date: '2026-12-18', time: '14:00' }), bk({ id: 'o2', uid: 'noa', name: 'נועה', status: 'pending', date: '2026-12-18', time: '10:00' }), bk({ id: 'o3', status: 'cancelled', date: '2026-12-18', time: '12:00' })];
+  await tick(w.S, at('2026-12-17', '08:30')); w.clear(); await tick(w.S, at('2026-12-17', '16:50')); assert.strictEqual(w.titles('OWNER').length, 0);
+  await tick(w.S, at('2026-12-17', '17:05'));
+  const od = w.sent.filter((x) => x.to === 'OWNER'); assert.strictEqual(od.length, 1, JSON.stringify(od));
+  assert.ok(/2 תורים/.test(od[0].title), od[0].title);
+  assert.strictEqual(od[0].body.split('\n').length, 2, od[0].body);
+  assert.ok(od[0].body.startsWith('10:00 · נועה') && od[0].body.includes('ממתין לאישור') && od[0].body.includes('14:00 · דנה כהן') && !od[0].body.includes('12:00'), od[0].body);
+  w.clear(); await tick(w.S, at('2026-12-17', '17:20')); await tick(w.S, at('2026-12-17', '19:00')); assert.strictEqual(w.titles('OWNER').length, 0); /* פעם אחת */
+  w = world(); await tick(w.S, at('2026-12-17', '08:00')); w.bookings = [bk({ id: 'o1', status: 'confirmed', date: '2026-12-18' })]; w.docs['settings/push'] = { ownerDayOn: false };
+  await tick(w.S, at('2026-12-17', '08:30')); w.clear(); await tick(w.S, at('2026-12-17', '17:05')); assert.strictEqual(w.titles('OWNER').length, 0);
+  w = world(); await tick(w.S, at('2026-12-17', '08:00')); w.clear(); await tick(w.S, at('2026-12-17', '17:05')); assert.strictEqual(w.titles('OWNER').length, 0); /* אין תורים מחר: לא שולחים */
+
   /* ממוצע ימים: תורים כל 20 יום, האחרון לפני 19 יום. נשלחת פעם אחת למחזור, ולא ללקוחה עם תור עתידי */
   w = world(); await tick(w.S, at('2026-12-18', '08:00'));
   w.bookings = ['2026-10-20', '2026-11-09', '2026-11-29'].map((d, i) => bk({ id: 'v' + i, status: 'confirmed', date: d }))
